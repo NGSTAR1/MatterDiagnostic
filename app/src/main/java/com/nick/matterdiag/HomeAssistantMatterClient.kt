@@ -511,6 +511,8 @@ class HomeAssistantMatterClient(
                 continue
             }
 
+            if (!entity.isNull("disabled_by")) continue
+
             val stateObject =
                 stateMap[entityId]
 
@@ -647,21 +649,15 @@ class HomeAssistantMatterClient(
                         it.entityId
                     }
 
-            val availability =
-                when {
-
-                    deviceEntities.isEmpty() ->
-                        "UNKNOWN"
-
-                    deviceEntities.any {
-                        it.state != "unavailable" &&
-                            it.state != "unknown"
-                    } ->
-                        "ONLINE"
-
-                    else ->
-                        "OFFLINE"
-                }
+            // Only active Matter entities are evidence of Matter availability.
+            val matterEntities = deviceEntities.filter { it.platform == "matter" }
+            val availability = when {
+                matterEntities.isEmpty() -> "UNKNOWN"
+                matterEntities.all { it.state == "unavailable" } -> "OFFLINE"
+                matterEntities.all { it.state == "unknown" || it.state == "unavailable" } -> "UNKNOWN"
+                matterEntities.any { it.state == "unknown" || it.state == "unavailable" } -> "PARTIAL"
+                else -> "ONLINE"
+            }
 
             matterDevices.add(
                 MatterDeviceInfo(
