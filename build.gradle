@@ -1,0 +1,68 @@
+// Top-level build file
+
+buildscript {
+    ext.kotlin_version = "2.1.0"
+
+    repositories {
+        google()
+        mavenCentral()
+
+        maven {
+            url 'https://maven-other.tuya.com/repository/maven-releases/'
+        }
+
+        maven {
+            url 'https://maven-other.tuya.com/repository/maven-commercial-releases/'
+        }
+
+        maven {
+            url 'https://jitpack.io'
+        }
+
+        maven {
+            url 'https://verve.jfrog.io/artifactory/verve-gradle-release/'
+        }
+
+        maven {
+            url 'https://artifactory.appodeal.com/appodeal-public/'
+        }
+    }
+
+    dependencies {
+        classpath 'com.android.tools.build:gradle:8.12.0'
+        classpath "org.jetbrains.kotlin:kotlin-gradle-plugin:$kotlin_version"
+    }
+}
+
+allprojects {
+    repositories {
+        google()
+        mavenCentral()
+
+        maven {
+            url 'https://maven-other.tuya.com/repository/maven-releases/'
+        }
+
+        maven {
+            url 'https://maven-other.tuya.com/repository/maven-commercial-releases/'
+        }
+
+        maven {
+            url 'https://jitpack.io'
+        }
+
+        // Legacy dependency required by Tuya Device Activator
+        maven {
+            url 'https://verve.jfrog.io/artifactory/verve-gradle-release/'
+        }
+
+        // Legacy RecyclerView animator required by Tuya Device Activator
+        maven {
+            url 'https://artifactory.appodeal.com/appodeal-public/'
+        }
+    }
+}
+
+task clean(type: Delete) {
+    delete rootProject.buildDir
+}
