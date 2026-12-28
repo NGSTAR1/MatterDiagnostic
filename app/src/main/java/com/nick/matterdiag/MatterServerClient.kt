@@ -27,7 +27,8 @@ class MatterServerClient(
         val addresses: List<String>,
         val pingResults: Map<String, Boolean>,
         val conclusion: String,
-        val error: String?
+        val error: String?,
+        val cachedFabricAttributes: Map<String, Int> = emptyMap()
     )
 
     private val client =
@@ -74,6 +75,10 @@ class MatterServerClient(
         var greetingReceived =
             false
 
+        // Cached Operational Credentials attributes, not a live CASE test.
+        // Never store fabric certificates, keys or credential lists.
+        val cachedFabricAttributes = AtomicReference<Map<String, Int>>(emptyMap())
+
         val request =
             Request.Builder()
                 .url(
@@ -91,7 +96,7 @@ class MatterServerClient(
             if (
                 finalResult.compareAndSet(
                     null,
-                    result
+                    result.copy(cachedFabricAttributes = cachedFabricAttributes.get())
                 )
             ) {
 
@@ -419,6 +424,20 @@ class MatterServerClient(
                                     return
                                 }
 
+                                val attributes = node.optJSONObject("attributes")
+                                val fabricFields = mapOf(
+                                    "Commissioned fabrics" to "0/62/3",
+                                    "Supported fabrics" to "0/62/2",
+                                    "Current fabric index" to "0/62/5"
+                                )
+                                cachedFabricAttributes.set(
+                                    fabricFields.mapNotNull { (label, path) ->
+                                        attributes?.opt(path)?.toString()?.toIntOrNull()
+                                            ?.takeIf { it in 0..254 }
+                                            ?.let { label to it }
+                                    }.toMap()
+                                )
+
                                 nodeAvailable =
                                     if (
                                         node.has(
@@ -577,6 +596,9 @@ class MatterServerClient(
                                 val conclusion =
                                     when {
 
+                                        pings.isEmpty() ->
+                                            "No ping results returned. Network reachability is unconfirmed; Matter availability is reported separately."
+
                                         nodeAvailable ==
                                             true &&
                                             anyPingWorks ->
@@ -608,10 +630,6 @@ class MatterServerClient(
                                         anyPingWorks ->
 
                                             "At least one Matter address responded, but Matter Server availability could not be determined."
-
-                                        pings.isEmpty() ->
-
-                                            "Matter Server returned no pingable addresses."
 
                                         else ->
 
@@ -803,7 +821,8 @@ class MatterServerClient(
                     "Matter Server diagnostic timed out.",
 
                 error =
-                    "No complete response within 30 seconds."
+                    "No complete response within 30 seconds.",
+                cachedFabricAttributes = cachedFabricAttributes.get()
             )
         }
 
