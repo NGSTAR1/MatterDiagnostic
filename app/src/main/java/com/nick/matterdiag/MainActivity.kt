@@ -101,6 +101,10 @@ class MainActivity : AppCompatActivity() {
         HomeAssistantMatterClient.MatterDeviceInfo? =
         null
 
+    private lateinit var advancedDetails: TextView
+    private lateinit var advancedButton: MaterialButton
+    private lateinit var compareButton: MaterialButton
+
     private var tuyaSdkReady =
         false
 
@@ -926,6 +930,13 @@ class MainActivity : AppCompatActivity() {
             runMatterDiagnosticButton
         )
 
+        advancedButton = secondaryButton("DEEP SESSION & DISCOVERY TEST")
+        compareButton = secondaryButton("COMPARE WITH ANOTHER NODE")
+        advancedDetails = normalText("Read-only live attribute and discovery probes.")
+        matterServerSection.addView(advancedButton)
+        matterServerSection.addView(compareButton)
+        matterServerSection.addView(advancedDetails)
+
         matterLayout.addView(
             matterServerSection
         )
@@ -1284,6 +1295,23 @@ class MainActivity : AppCompatActivity() {
         runMatterDiagnosticButton.setOnClickListener {
 
             runSelectedMatterServerDiagnostic()
+        }
+
+        advancedButton.setOnClickListener {
+            selectedDevice?.let { runAdvancedComparison(it, null) }
+        }
+        compareButton.setOnClickListener {
+            val selected = selectedDevice ?: return@setOnClickListener
+            val choices = matterDevices.filter { it.nodeId?.toLongOrNull() != null && it.nodeId != selected.nodeId }
+                .sortedWith(compareBy<HomeAssistantMatterClient.MatterDeviceInfo> {
+                    !it.name.startsWith("MOES", ignoreCase = true)
+                }.thenBy { it.name })
+            if (choices.isEmpty()) return@setOnClickListener
+            androidx.appcompat.app.AlertDialog.Builder(this)
+                .setTitle("Choose comparison node")
+                .setItems(choices.map { "${it.name} • Node ${it.nodeId}" }.toTypedArray()) { _, which ->
+                    runAdvancedComparison(selected, choices[which])
+                }.show()
         }
 
         startWatchButton.setOnClickListener {
@@ -2434,6 +2462,12 @@ class MainActivity : AppCompatActivity() {
             HomeAssistantMatterClient.MatterDeviceInfo
     ) {
 
+        if (selectedDevice?.nodeId != device.nodeId && ::advancedDetails.isInitialized) {
+            advancedDetails.text = "Read-only live attribute and discovery probes."
+            matterServerStatus.text = "● READY"
+            matterServerStatus.setTextColor(muted)
+            matterServerDetails.text = "Run a diagnostic for this node."
+        }
         selectedDevice =
             device
 
@@ -2584,6 +2618,48 @@ class MainActivity : AppCompatActivity() {
 
         selectedEntityDetails.visibility =
             View.VISIBLE
+    }
+
+    private fun runAdvancedComparison(
+        primary: HomeAssistantMatterClient.MatterDeviceInfo,
+        reference: HomeAssistantMatterClient.MatterDeviceInfo?
+    ) {
+        val devices = listOfNotNull(primary, reference)
+        val ids = devices.mapNotNull { it.nodeId?.toLongOrNull() }.toSet()
+        if (ids.isEmpty()) return
+        advancedButton.isEnabled = false
+        compareButton.isEnabled = false
+        advancedDetails.text = "Testing selected node(s). This may take up to two minutes…"
+        val context = applicationContext
+        val token = secureStore.getString("ha_token").orEmpty()
+        Thread {
+            val report = try {
+                val mdns = AdvancedMatterDiagnostics.observeMdns(context, ids)
+                val ha = AdvancedMatterDiagnostics.entitySnapshot(haLocalUrl, token,
+                    devices.flatMap { it.entities }.map { it.entityId }.toSet())
+                val probe = AdvancedMatterDiagnostics(matterServerUrl)
+                buildString {
+                    for (device in devices) {
+                        val id = device.nodeId?.toLongOrNull() ?: continue
+                        append("${device.name} • Node $id\n")
+                        append("Phone mDNS: ${mdns[id]}\n")
+                        append(probe.inspect(id))
+                        append("\n")
+                    }
+                    append("HOME ASSISTANT ENTITY SNAPSHOT\n")
+                    append("HA values may be cached; last_updated is not a live device read.\n")
+                    append(ha)
+                    append("\n\n")
+                    append(probe.observeEvents(ids))
+                }
+            } catch (e: Exception) { "Deep diagnostic failed: ${e.javaClass.simpleName}" }
+            runOnUiThread {
+                advancedButton.isEnabled = true
+                compareButton.isEnabled = true
+                if (selectedDevice?.nodeId == primary.nodeId) advancedDetails.text = report
+                else advancedDetails.text = "Selection changed. Run a new test."
+            }
+        }.start()
     }
 
     private fun runSelectedMatterServerDiagnostic() {
@@ -2809,6 +2885,8 @@ class MainActivity : AppCompatActivity() {
                     MatterWatchService.EXTRA_INTERVAL_MS,
                     interval
                 )
+                putStringArrayListExtra(MatterWatchService.EXTRA_ENTITY_IDS,
+                    ArrayList(device.entities.map { it.entityId }))
             }
 
         ContextCompat.startForegroundService(
@@ -3038,6 +3116,8 @@ class MainActivity : AppCompatActivity() {
                     )
                 }
 
+                val entitySample = watchStore.entitySample()
+                if (entitySample.isNotBlank()) append("\nLATEST HA ENTITY SAMPLE\n$entitySample\n")
                 if (snapshot.history.isNotEmpty()) {
                     append("\nRecent observation changes:\n")
                     snapshot.history.takeLast(12).asReversed().forEach { entry ->
