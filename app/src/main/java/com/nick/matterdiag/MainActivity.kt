@@ -2614,6 +2614,9 @@ class MainActivity : AppCompatActivity() {
 
             runOnUiThread {
 
+                // A result belongs to the node that was selected when testing began.
+                if (selectedDevice?.nodeId?.toLongOrNull() != nodeId) return@runOnUiThread
+
                 val anyPing =
                     result.pingResults
                         .values
@@ -2636,12 +2639,17 @@ class MainActivity : AppCompatActivity() {
                             anyPing ->
                             "● NETWORK OK • MATTER OFFLINE"
 
+                        result.pingResults.isEmpty() || result.nodeAvailable == null ->
+                            "● AVAILABILITY UNCONFIRMED"
+
                         else ->
                             "● NODE UNREACHABLE"
                     }
 
                 matterServerStatus.setTextColor(
                     when {
+
+                        !result.success -> red
 
                         result.nodeAvailable ==
                             true ->
@@ -2650,6 +2658,9 @@ class MainActivity : AppCompatActivity() {
                         result.nodeAvailable ==
                             false &&
                             anyPing ->
+                            orange
+
+                        result.pingResults.isEmpty() || result.nodeAvailable == null ->
                             orange
 
                         else ->
@@ -2669,8 +2680,16 @@ class MainActivity : AppCompatActivity() {
                         )
 
                         append(
-                            "Last interview: ${result.lastInterview ?: "Unknown"}\n\n"
+                            "Last interview: ${result.lastInterview ?: "Unknown"}\n"
                         )
+                        append("Server schema: ${result.schemaVersion ?: "Unknown"}\n")
+                        append("Server SDK: ${result.serverSdkVersion ?: "Unknown"}\n")
+                        append("Commissioned: ${result.commissioned ?: "Unknown"}\n\n")
+                        append("CACHED MATTER FABRIC INFORMATION\n")
+                        for (label in listOf("Commissioned fabrics", "Supported fabrics", "Current fabric index")) {
+                            append("$label: ${result.cachedFabricAttributes[label] ?: "Not exposed"}\n")
+                        }
+                        append("Cached attributes do not confirm a live secure session.\n\n")
 
                         append(
                             "Known addresses:\n"
@@ -2688,6 +2707,8 @@ class MainActivity : AppCompatActivity() {
                         append(
                             "\nPing results:\n"
                         )
+
+                        if (result.pingResults.isEmpty()) append("No ping results returned.\n")
 
                         for (
                             entry in result.pingResults
@@ -2713,6 +2734,7 @@ class MainActivity : AppCompatActivity() {
                         append(
                             result.conclusion
                         )
+                        result.error?.let { append("\nError: $it") }
                     }
             }
 
