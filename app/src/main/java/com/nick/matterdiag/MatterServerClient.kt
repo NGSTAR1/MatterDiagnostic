@@ -774,11 +774,13 @@ class MatterServerClient(
                 }
             )
 
-        val finished =
-            latch.await(
-                30,
-                TimeUnit.SECONDS
-            )
+        val finished = try {
+            latch.await(30, TimeUnit.SECONDS)
+        } catch (interrupted: InterruptedException) {
+            socket.cancel()
+            Thread.currentThread().interrupt()
+            throw interrupted
+        }
 
         if (
             !finished
