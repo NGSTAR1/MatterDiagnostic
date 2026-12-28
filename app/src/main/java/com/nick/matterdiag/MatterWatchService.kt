@@ -33,6 +33,8 @@ class MatterWatchService :
         const val EXTRA_INTERVAL_MS =
             "interval_ms"
 
+        const val EXTRA_ENTITY_IDS = "entity_ids"
+
         private const val CHANNEL_ID =
             "matter_watch"
 
@@ -144,6 +146,7 @@ class MatterWatchService :
                 intervalMs =
                     intervalMs.coerceAtLeast(60000L)
                 )
+                watchStore.setEntityIds(intent?.getStringArrayListExtra(EXTRA_ENTITY_IDS).orEmpty())
             }
             next
         }
@@ -182,6 +185,7 @@ class MatterWatchService :
         generation: Long
     ) {
         running = true
+        val entityIds = watchStore.entityIds()
 
         worker =
             Thread {
@@ -190,6 +194,8 @@ class MatterWatchService :
                     MatterServerClient(
                         MATTER_SERVER_URL
                     )
+
+                val advanced = AdvancedMatterDiagnostics(MATTER_SERVER_URL)
 
                 while (
                     running && watchGeneration.get() == generation && !Thread.currentThread().isInterrupted
@@ -206,9 +212,15 @@ class MatterWatchService :
                                     2
                             )
 
+                        val sample = AdvancedMatterDiagnostics.entitySnapshot(
+                            "http://192.168.0.225:8123",
+                            SecureStore(applicationContext).getString("ha_token").orEmpty(), entityIds
+                        ) + "\n" + advanced.observeEvents(setOf(nodeId))
                         synchronized(watchLock) {
                             if (running && watchGeneration.get() == generation && !Thread.currentThread().isInterrupted) {
                                 watchStore.record(result)
+                                watchStore.recordEntitySample(sample)
+                                AppLog.add(applicationContext, "WATCH Node $nodeId HA sample: $sample")
                                 writeLog(deviceName, result)
                                 updateNotification(nodeId, deviceName, result)
                             }
