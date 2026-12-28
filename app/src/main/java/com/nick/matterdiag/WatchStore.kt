@@ -25,7 +25,14 @@ class WatchStore(
         val addresses: String,
         val conclusion: String,
         val error: String,
-        val checks: Int
+        val checks: Int,
+        val observedState: String = "unknown",
+        val observation: String = "Awaiting first check",
+        val offlineReachableChecks: Int = 0,
+        val unconfirmedChecks: Int = 0,
+        val failures: Int = 0,
+        val recoveries: Int = 0,
+        val history: List<String> = emptyList()
     )
 
     private val prefs =
@@ -74,7 +81,7 @@ class WatchStore(
             )
 
         if (
-            currentNode != result.nodeId
+            currentNode != result.nodeId || !prefs.getBoolean("active", false)
         ) {
             return
         }
@@ -112,9 +119,13 @@ class WatchStore(
                 0L
             )
 
+        val observedAvailable = result.nodeAvailable.takeIf { result.serverConnected }
+        val observation = WatchObservation.classify(
+            result.serverConnected, observedAvailable, result.pingResults.values
+        )
         val newState =
             when (
-                result.nodeAvailable
+                observedAvailable
             ) {
 
                 true ->
@@ -128,7 +139,7 @@ class WatchStore(
             }
 
         if (
-            result.nodeAvailable == true
+            observedAvailable == true
         ) {
 
             if (
@@ -152,7 +163,7 @@ class WatchStore(
         }
 
         if (
-            result.nodeAvailable == false
+            observedAvailable == false
         ) {
 
             if (
@@ -192,8 +203,30 @@ class WatchStore(
                     "failed"
             }
 
+        val observedState = when (observedAvailable) {
+            true -> "online"
+            false -> "offline"
+            null -> "unknown"
+        }
+        val previousObservation = prefs.getString("observation", "")
+        val history = prefs.getString("history", "").orEmpty()
+            .lineSequence().filter { it.isNotBlank() }.toList()
+        val updatedHistory = if (previousObservation != observation.name) {
+            (history + "$now|${observation.label}").takeLast(40)
+        } else history
         val editor =
             prefs.edit()
+                .putString("observed_state", observedState)
+                .putString("observation", observation.name)
+                .putString("history", updatedHistory.joinToString("\n"))
+                .putInt("offline_reachable_checks", prefs.getInt("offline_reachable_checks", 0) +
+                    if (observation == WatchObservation.OFFLINE_REACHABLE) 1 else 0)
+                .putInt("unconfirmed_checks", prefs.getInt("unconfirmed_checks", 0) +
+                    if (observedAvailable == null || result.pingResults.isEmpty()) 1 else 0)
+                .putInt("failures", prefs.getInt("failures", 0) +
+                    if (oldState == "online" && observedAvailable == false) 1 else 0)
+                .putInt("recoveries", prefs.getInt("recoveries", 0) +
+                    if (oldState == "offline" && observedAvailable == true) 1 else 0)
                 .putLong(
                     "last_check",
                     now
@@ -250,7 +283,7 @@ class WatchStore(
                 )
 
         if (
-            result.nodeAvailable == true
+            observedAvailable == true
         ) {
 
             editor.putLong(
@@ -388,7 +421,17 @@ class WatchStore(
                 prefs.getInt(
                     "checks",
                     0
-                )
+                ),
+            observedState = prefs.getString("observed_state", "unknown").orEmpty(),
+            observation = WatchObservation.values().firstOrNull {
+                it.name == prefs.getString("observation", "")
+            }?.label ?: "Awaiting first check",
+            offlineReachableChecks = prefs.getInt("offline_reachable_checks", 0),
+            unconfirmedChecks = prefs.getInt("unconfirmed_checks", 0),
+            failures = prefs.getInt("failures", 0),
+            recoveries = prefs.getInt("recoveries", 0),
+            history = prefs.getString("history", "").orEmpty().lineSequence()
+                .filter { it.isNotBlank() }.toList()
         )
     }
 }
