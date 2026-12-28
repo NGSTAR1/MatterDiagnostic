@@ -2881,7 +2881,7 @@ class MainActivity : AppCompatActivity() {
         if (snapshot.active) {
 
             watchStatus.text =
-                when (snapshot.nodeState) {
+                when (snapshot.observedState) {
 
                     "online" ->
                         "● WATCHING • NODE ONLINE"
@@ -2890,11 +2890,11 @@ class MainActivity : AppCompatActivity() {
                         "● WATCHING • NODE OFFLINE"
 
                     else ->
-                        "● WATCHING • CHECKING"
+                        "● WATCHING • STATUS UNCONFIRMED"
                 }
 
             watchStatus.setTextColor(
-                when (snapshot.nodeState) {
+                when (snapshot.observedState) {
 
                     "online" ->
                         green
@@ -2949,12 +2949,19 @@ class MainActivity : AppCompatActivity() {
                 )
 
                 append(
-                    "Node state: ${snapshot.nodeState.uppercase()}\n"
+                    "Last confirmed Matter state: ${snapshot.nodeState.uppercase()}\n"
                 )
 
                 append(
-                    "Ping: ${snapshot.pingState.uppercase()}\n"
+                    "Latest Matter observation: ${snapshot.observedState.uppercase()}\n"
                 )
+
+                append("Ping: ${snapshot.pingState.uppercase()}\n")
+                append("${snapshot.observation}\n\n")
+                append("Matter online → offline transitions: ${snapshot.failures}\n")
+                append("Matter recoveries: ${snapshot.recoveries}\n")
+                append("Matter offline / ping reachable checks: ${snapshot.offlineReachableChecks}\n")
+                append("Unconfirmed checks: ${snapshot.unconfirmedChecks}\n\n")
 
                 if (snapshot.startedAt > 0) {
 
@@ -2985,14 +2992,18 @@ class MainActivity : AppCompatActivity() {
                     )
                 }
 
+                if (snapshot.lastRecovery > 0) {
+                    append("Last Matter recovery: ${formatTime(snapshot.lastRecovery)}\n")
+                }
+
                 if (snapshot.offlineSince > 0) {
 
                     append(
-                        "Offline since: ${formatTime(snapshot.offlineSince)}\n"
+                        "First observed offline: ${formatTime(snapshot.offlineSince)}\n"
                     )
 
                     append(
-                        "Offline for: " +
+                        "Time since first offline observation: " +
                             formatDuration(
                                 System.currentTimeMillis() -
                                     snapshot.offlineSince
@@ -3026,6 +3037,18 @@ class MainActivity : AppCompatActivity() {
                             "${snapshot.addresses}\n"
                     )
                 }
+
+                if (snapshot.history.isNotEmpty()) {
+                    append("\nRecent observation changes:\n")
+                    snapshot.history.takeLast(12).asReversed().forEach { entry ->
+                        val parts = entry.split("|", limit = 2)
+                        val whenMs = parts.firstOrNull()?.toLongOrNull()
+                        if (whenMs != null && parts.size == 2) {
+                            append("${formatTime(whenMs)} • ${parts[1]}\n")
+                        }
+                    }
+                }
+                if (snapshot.error.isNotBlank()) append("\nLast diagnostic error: ${snapshot.error}\n")
 
                 if (snapshot.conclusion.isNotBlank()) {
 
