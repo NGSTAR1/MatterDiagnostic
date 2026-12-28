@@ -8,6 +8,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import java.util.concurrent.atomic.AtomicLong
 
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
@@ -45,6 +46,9 @@ class MatterWatchService :
     @Volatile
     private var running =
         false
+
+    private val watchGeneration = AtomicLong(0)
+    private val watchLock = Any()
 
     private var worker:
         Thread? =
@@ -125,12 +129,12 @@ class MatterWatchService :
             return START_NOT_STICKY
         }
 
-        if (
-            intent?.action ==
-            ACTION_START
-        ) {
-
-            watchStore.start(
+        val generation = synchronized(watchLock) {
+            val next = watchGeneration.incrementAndGet()
+            running = false
+            worker?.interrupt()
+            if (intent?.action == ACTION_START) {
+                watchStore.start(
                 nodeId =
                     nodeId,
 
@@ -138,8 +142,15 @@ class MatterWatchService :
                     deviceName,
 
                 intervalMs =
-                    intervalMs
-            )
+                    intervalMs.coerceAtLeast(60000L)
+                )
+            }
+            next
+        }
+
+        if (!watchStore.snapshot().active) {
+            stopSelf()
+            return START_NOT_STICKY
         }
 
         startForegroundNow(
@@ -157,11 +168,8 @@ class MatterWatchService :
             deviceName =
                 deviceName,
 
-            intervalMs =
-                intervalMs
-                    .coerceAtLeast(
-                        60000L
-                    )
+            intervalMs = intervalMs.coerceAtLeast(60000L),
+            generation = generation
         )
 
         return START_STICKY
@@ -170,16 +178,10 @@ class MatterWatchService :
     private fun startWorker(
         nodeId: Long,
         deviceName: String,
-        intervalMs: Long
+        intervalMs: Long,
+        generation: Long
     ) {
-
-        running =
-            false
-
-        worker?.interrupt()
-
-        running =
-            true
+        running = true
 
         worker =
             Thread {
@@ -190,7 +192,7 @@ class MatterWatchService :
                     )
 
                 while (
-                    running
+                    running && watchGeneration.get() == generation && !Thread.currentThread().isInterrupted
                 ) {
 
                     try {
@@ -204,36 +206,41 @@ class MatterWatchService :
                                     2
                             )
 
-                        watchStore.record(
-                            result
-                        )
+                        synchronized(watchLock) {
+                            if (running && watchGeneration.get() == generation && !Thread.currentThread().isInterrupted) {
+                                watchStore.record(result)
+                                writeLog(deviceName, result)
+                                updateNotification(nodeId, deviceName, result)
+                            }
+                        }
 
-                        writeLog(
-                            deviceName,
-                            result
-                        )
-
-                        updateNotification(
-                            nodeId,
-                            deviceName,
-                            result
-                        )
-
+                    } catch (interrupted: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                        break
                     } catch (
                         t: Throwable
                     ) {
-
-                        AppLog.add(
-                            applicationContext,
-                            "WATCH Node $nodeId ERROR: " +
-                                "${t.javaClass.simpleName}: " +
-                                "${t.message ?: "No message"}"
-                        )
-
-                        updateNotificationText(
-                            "Watching Matter Node $nodeId",
-                            "Diagnostic error — will retry"
-                        )
+                        synchronized(watchLock) {
+                            if (running && watchGeneration.get() == generation) {
+                                val result = MatterServerClient.DiagnosticResult(
+                                    success = false,
+                                    serverConnected = false,
+                                    schemaVersion = null,
+                                    serverSdkVersion = null,
+                                    nodeId = nodeId,
+                                    nodeAvailable = null,
+                                    commissioned = null,
+                                    lastInterview = null,
+                                    addresses = emptyList(),
+                                    pingResults = emptyMap(),
+                                    conclusion = "Diagnostic did not complete; device availability is unconfirmed.",
+                                    error = t.javaClass.simpleName
+                                )
+                                watchStore.record(result)
+                                writeLog(deviceName, result)
+                                updateNotificationText("Watching Matter Node $nodeId", "Diagnostic error — will retry")
+                            }
+                        }
                     }
 
                     try {
@@ -341,47 +348,10 @@ class MatterWatchService :
             MatterServerClient.DiagnosticResult
     ) {
 
-        val anyPing =
-            result.pingResults
-                .values
-                .any {
-                    it
-                }
-
-        val text =
-            when {
-
-                !result.success &&
-                !result.serverConnected ->
-
-                    "Matter Server unreachable — retrying"
-
-                result.nodeAvailable ==
-                    true &&
-                    anyPing ->
-
-                    "$deviceName • ONLINE • ping OK"
-
-                result.nodeAvailable ==
-                    true ->
-
-                    "$deviceName • ONLINE"
-
-                result.nodeAvailable ==
-                    false &&
-                    anyPing ->
-
-                    "$deviceName • OFFLINE • network reachable"
-
-                result.nodeAvailable ==
-                    false ->
-
-                    "$deviceName • OFFLINE • ping failed"
-
-                else ->
-
-                    "$deviceName • status unknown"
-            }
+        val observation = WatchObservation.classify(
+            result.serverConnected, result.nodeAvailable, result.pingResults.values
+        )
+        val text = "$deviceName • ${observation.label}"
 
         updateNotificationText(
             "Watching Matter Node $nodeId",
@@ -549,15 +519,13 @@ class MatterWatchService :
 
     private fun stopWatching() {
 
-        running =
-            false
-
-        worker?.interrupt()
-
-        worker =
-            null
-
-        watchStore.stop()
+        synchronized(watchLock) {
+            watchGeneration.incrementAndGet()
+            running = false
+            worker?.interrupt()
+            worker = null
+            watchStore.stop()
+        }
 
         if (
             Build.VERSION.SDK_INT >=
@@ -581,11 +549,12 @@ class MatterWatchService :
 
     override fun onDestroy() {
 
-        running =
-            false
-
-        worker?.interrupt()
-
+        synchronized(watchLock) {
+            watchGeneration.incrementAndGet()
+            running = false
+            worker?.interrupt()
+            worker = null
+        }
         super.onDestroy()
     }
 }
