@@ -59,6 +59,20 @@ class WatchStore(
             .apply()
     }
 
+    fun setEntityIds(ids: List<String>) {
+        prefs.edit().putStringSet("entity_ids", ids.toSet()).apply()
+    }
+
+    fun entityIds(): Set<String> = prefs.getStringSet("entity_ids", emptySet())?.toSet().orEmpty()
+
+    fun recordEntitySample(sample: String) {
+        val timestamp = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.getDefault())
+            .format(java.util.Date())
+        prefs.edit().putString("entity_sample", "$timestamp (HA state, may be cached)\n$sample").apply()
+    }
+
+    fun entitySample(): String = prefs.getString("entity_sample", "").orEmpty()
+
     fun stop() {
 
         prefs.edit()
